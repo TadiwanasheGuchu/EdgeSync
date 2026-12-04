@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+psql --set ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
+\getenv runtime_password EDGESYNC_RUNTIME_PASSWORD
+\getenv migrator_password EDGESYNC_MIGRATOR_PASSWORD
+CREATE ROLE edgesync_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD :'migrator_password';
+ALTER DATABASE edgesync OWNER TO edgesync_migrator;
+CREATE ROLE edgesync_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD :'runtime_password';
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+SQL

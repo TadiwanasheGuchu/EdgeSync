@@ -1,0 +1,58 @@
+services:
+  db:
+    image: postgres:17.7-bookworm
+    environment:
+      POSTGRES_DB: edgesync
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      EDGESYNC_RUNTIME_PASSWORD: ${EDGESYNC_RUNTIME_PASSWORD:?set EDGESYNC_RUNTIME_PASSWORD}
+      EDGESYNC_MIGRATOR_PASSWORD: ${EDGESYNC_MIGRATOR_PASSWORD:?set EDGESYNC_MIGRATOR_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./infra/postgres/00-runtime.sh:/docker-entrypoint-initdb.d/00-runtime.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U edgesync_migrator -d edgesync"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  migrate:
+    image: edgesync-foundation:local
+    build: .
+    command: [/usr/local/bin/edgesync-migrate]
+    environment:
+      PGHOST: db
+      PGDATABASE: edgesync
+      PGUSER: edgesync_migrator
+      PGPASSWORD: ${EDGESYNC_MIGRATOR_PASSWORD:?set EDGESYNC_MIGRATOR_PASSWORD}
+      PGSSLMODE: disable
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    image: edgesync-foundation:local
+    pull_policy: never
+    environment:
+      PGHOST: db
+      PGDATABASE: edgesync
+      PGUSER: edgesync_runtime
+      EDGESYNC_CHECKPOINT_KEY: ${EDGESYNC_CHECKPOINT_KEY:?set EDGESYNC_CHECKPOINT_KEY}
+      EDGESYNC_ALLOWED_ORIGINS: ${EDGESYNC_ALLOWED_ORIGINS:-}
+      EDGESYNC_OIDC_ISSUER: ${EDGESYNC_OIDC_ISSUER:-}
+      EDGESYNC_OIDC_AUDIENCE: ${EDGESYNC_OIDC_AUDIENCE:-}
+      PGPASSWORD: ${EDGESYNC_RUNTIME_PASSWORD:?set EDGESYNC_RUNTIME_PASSWORD}
+      PGSSLMODE: disable
+    ports:
+      - "127.0.0.1:${EDGESYNC_PORT:-8086}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, /usr/local/bin/edgesync, health, readiness, "http://127.0.0.1:8080"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:

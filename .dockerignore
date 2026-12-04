@@ -1,0 +1,9 @@
+.git
+.env
+scratch
+shared
+library-files
+.cache
+**/node_modules
+**/dist
+**/test-results
