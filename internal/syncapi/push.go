@@ -11,6 +11,8 @@ import (
 	"github.com/cyberphone/json-canonicalization/go/src/webpki.org/jsoncanonicalizer"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 type operation struct {
@@ -123,6 +125,7 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, err
 		}
 		results = append(results, result)
+		outcomes.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", result.Status)))
 	}
 	return map[string]any{"results": results}, nil
 }

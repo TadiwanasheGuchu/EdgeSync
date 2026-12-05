@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -47,6 +48,10 @@ func (api localAPI) request(method, path, token string, body any, status int) ma
 		api.t.Fatal(err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK && (path == "/v1/sync/push" || path == "/v1/sync/pull") &&
+		!strings.HasPrefix(resp.Header.Get("Server-Timing"), "edgesync;dur=") {
+		api.t.Fatalf("%s did not report server timing", path)
+	}
 	var result map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		api.t.Fatalf("%s HTTP %d: %v", path, resp.StatusCode, err)
@@ -81,13 +86,19 @@ func TestServerSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := New(pool, bytes.Repeat([]byte{31}, 32), func(_ context.Context, token string) (Identity, error) {
+		if token == "test-auditor" {
+			return Identity{Issuer: admin.Issuer, Subject: "synthetic-auditor"}, nil
+		}
 		if token != "test-oidc" {
 			return Identity{}, errors.New("unverified test identity")
 		}
 		return admin, nil
 	}, []string{"https://app.example.test"}, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	_, err = readTx(ctx, server, tenant, pgx.TxOptions{}, func(tx pgx.Tx) (struct{}, error) {
-		_, err := tx.Exec(ctx, "INSERT INTO edgesync.scopes VALUES ($1,$2,'tasks','other')", tenant, hidden)
+		if _, err := tx.Exec(ctx, "INSERT INTO edgesync.scopes VALUES ($1,$2,'tasks','other')", tenant, hidden); err != nil {
+			return struct{}{}, err
+		}
+		_, err := tx.Exec(ctx, "INSERT INTO edgesync.memberships VALUES ($1,$2,'synthetic-auditor','auditor')", tenant, admin.Issuer)
 		return struct{}{}, err
 	})
 	if err != nil {
@@ -298,6 +309,43 @@ func TestServerSync(t *testing.T) {
 	since := pull(credB, last["checkpoint"].(string), 50, 200)
 	if events := since["changes"].([]any); len(events) != 1 || events[0].(map[string]any)["kind"] != "delete" {
 		t.Fatalf("snapshot handoff: %v", since)
+	}
+
+	devices := api.request("GET", adminBase+"/devices?state=active&scopeId="+hidden.String(), "test-auditor", nil, 200)
+	if items := devices["devices"].([]any); len(items) != 1 || items[0].(map[string]any)["deviceId"] != deviceA["deviceId"] {
+		t.Fatalf("scoped device list: %v", devices)
+	}
+	api.request("GET", "/v1/admin/tenants/"+foreignTenant.String()+"/devices", "test-auditor", nil, 403)
+	api.request("GET", adminBase+"/devices", credA, nil, 401)
+	api.request("POST", adminBase+"/devices/"+deviceA["deviceId"].(string)+"/revoke", "test-auditor", nil, 403)
+	view := api.request("GET", adminBase+"/devices/"+deviceA["deviceId"].(string), "test-oidc", nil, 200)
+	if len(view["grants"].([]any)) != 2 {
+		t.Fatalf("device grants: %v", view)
+	}
+	scopes := api.request("GET", adminBase+"/scopes", "test-oidc", nil, 200)
+	if len(scopes["scopes"].([]any)) != 2 {
+		t.Fatalf("operator scopes: %v", scopes)
+	}
+	window := url.Values{
+		"from":   {time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)},
+		"to":     {time.Now().Add(time.Hour).UTC().Format(time.RFC3339)},
+		"action": {"sync.create"},
+	}
+	auditPage := api.request("GET", adminBase+"/audit?"+window.Encode(), "test-auditor", nil, 200)
+	events := auditPage["events"].([]any)
+	if len(events) != 50 || auditPage["nextCursor"] == "" {
+		t.Fatalf("audit pagination: %d", len(events))
+	}
+	window.Set("cursor", auditPage["nextCursor"].(string))
+	auditEnd := api.request("GET", adminBase+"/audit?"+window.Encode(), "test-auditor", nil, 200)
+	if len(auditEnd["events"].([]any)) != 2 || auditEnd["nextCursor"] != "" {
+		t.Fatalf("final audit page: %v", auditEnd)
+	}
+	window.Set("action", "sync.delete")
+	api.request("GET", adminBase+"/audit?"+window.Encode(), "test-auditor", nil, 400)
+	health := api.request("GET", adminBase+"/sync-health?hours=24", "test-oidc", nil, 200)
+	if len(health["buckets"].([]any)) == 0 || health["head"] == "0" {
+		t.Fatalf("health report: %v", health)
 	}
 
 	ticket := api.request("POST", "/v1/sync/notification-tickets", credB, nil, 200)["ticket"].(string)

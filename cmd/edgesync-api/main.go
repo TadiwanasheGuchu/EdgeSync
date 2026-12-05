@@ -14,12 +14,24 @@ import (
 
 	"github.com/TadiwanasheGuchu/EdgeSync/internal/health"
 	"github.com/TadiwanasheGuchu/EdgeSync/internal/syncapi"
+	"github.com/TadiwanasheGuchu/EdgeSync/internal/telemetry"
 	"github.com/TadiwanasheGuchu/EdgeSync/migrations"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func run(ctx context.Context, logger *slog.Logger) error {
+	shutdownTelemetry, err := telemetry.Start(ctx)
+	if err != nil {
+		return errors.New("invalid telemetry configuration")
+	}
+	defer func() {
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTelemetry(shutdown); err != nil {
+			logger.Warn("telemetry shutdown incomplete")
+		}
+	}()
 	pool, err := pgxpool.New(ctx, "")
 	if err != nil {
 		return errors.New("invalid database configuration")

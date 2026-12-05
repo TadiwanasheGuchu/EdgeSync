@@ -165,6 +165,8 @@ function applyReceipts(state: ScopeState, receipts: Receipt[]): void {
 
 export class EdgeSyncClient {
   #scopeId: string;
+  #scope?: Scope;
+  #hinted = false;
   #storage: StorageAdapter;
   #transport: Transport;
   #owner = crypto.randomUUID();
@@ -210,6 +212,8 @@ export class EdgeSyncClient {
   async start(): Promise<void> {
     if (this.#lifetime) return;
     this.#lifetime = new AbortController();
+    this.#scope = undefined;
+    this.#hinted = false;
     this.#retryAt = 0;
     this.#attempts = 0;
     this.#paused = false;
@@ -292,6 +296,8 @@ export class EdgeSyncClient {
   }
 
   #online = (): void => {
+    this.#scope = undefined;
+    this.#hinted = false;
     this.#retryAt = 0;
     this.#attempts = 0;
     this.#schedule();
@@ -401,8 +407,16 @@ export class EdgeSyncClient {
       this.#lease = fence;
       if (this.#status !== "current") this.#status = "syncing";
       await this.#publish();
-      const scope = (await this.#transport.scopes(signal)).find((item) => item.scopeId === this.#scopeId);
-      await this.#fenced(fence, signal, (state) => applyGrant(state, scope));
+      const cached = this.#hinted ? this.#scope : undefined;
+      this.#hinted = false;
+      const state = cached ? await this.#storage.read() : undefined;
+      const reusable = cached && state?.accessible && !state.requiresAuthentication &&
+        state.epoch === cached.grantEpoch && state.canWrite === cached.canWrite;
+      const scope = reusable ? cached : (await this.#transport.scopes(signal)).find((item) => item.scopeId === this.#scopeId);
+      if (!reusable) {
+        this.#scope = scope;
+        await this.#fenced(fence, signal, (state) => applyGrant(state, scope));
+      }
       if (!scope) {
         this.#attempts = 0;
         this.#retryAt = 0;
@@ -418,6 +432,8 @@ export class EdgeSyncClient {
       if (more) delay = 0;
       else await this.#openSocket(signal);
     } catch (error) {
+      this.#scope = undefined;
+      this.#hinted = false;
       if (signal.aborted) return;
       if (error instanceof LeaseLost) {
         delay = 100;
@@ -551,7 +567,14 @@ export class EdgeSyncClient {
       socket.onmessage = ({ data }) => {
         try {
           const event = JSON.parse(String(data)) as { type?: string };
-          if (event.type === "change" || event.type === "access_refresh") this.#schedule(25);
+          if (event.type === "access_refresh") {
+            this.#scope = undefined;
+            this.#hinted = false;
+            this.#schedule(25);
+          } else if (event.type === "change") {
+            this.#hinted = true;
+            this.#schedule(25);
+          }
         } catch { /* Notifications are advisory. */ }
       };
       socket.onclose = () => { if (this.#socket === socket) this.#socket = undefined; };

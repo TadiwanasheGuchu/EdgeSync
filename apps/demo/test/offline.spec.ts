@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleanFixture, fixture, sql } from "./fixture";
 
-const site = "http://127.0.0.1:3000/";
+const site = `http://127.0.0.1:${Number(process.env.EDGESYNC_DEMO_TEST_PORT ?? "3000")}/`;
 const row = (page: Page, title: string) => page.getByTestId("task-row").filter({ has: page.getByText(title, { exact: true }) });
 const pending = (page: Page) => page.getByTestId("pending-count");
 

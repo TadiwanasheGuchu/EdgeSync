@@ -69,17 +69,33 @@ export class Transport {
   constructor(readonly base: URL, private readonly credential?: string) {}
 
   async request<T>(path: string, signal?: AbortSignal, body?: unknown): Promise<T> {
-    const timeout = AbortSignal.timeout(10000);
-    const response = await fetch(new URL(`v1/${path}`, this.base), {
-      method: body === undefined ? "GET" : "POST",
-      body: body === undefined ? undefined : JSON.stringify(body),
-      headers: {
-        ...(this.credential ? { Authorization: `Bearer ${this.credential}` } : {}),
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      cache: "no-store",
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
+    const json = body === undefined ? undefined : JSON.stringify(body);
+    let compressed: Blob | undefined;
+    if (path === "sync/push" && json && json.length >= 4096 && typeof CompressionStream === "function") {
+      const source = new Blob([json], { type: "application/json" });
+      const candidate = await new Response(source.stream().pipeThrough(new CompressionStream("gzip"))).blob();
+      if (candidate.size < source.size) compressed = candidate;
+    }
+    const send = (gzip?: Blob) => {
+      const timeout = AbortSignal.timeout(10000);
+      return fetch(new URL(`v1/${path}`, this.base), {
+        method: json === undefined ? "GET" : "POST",
+        body: gzip ?? json,
+        headers: {
+          ...(this.credential ? { Authorization: `Bearer ${this.credential}` } : {}),
+          ...(json === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(gzip ? { "Content-Encoding": "gzip" } : {}),
+        },
+        cache: "no-store",
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+    };
+    let response = await send(compressed);
+    // Older servers reject the encoding before processing any operations.
+    if (compressed && response.status === 415) {
+      await response.body?.cancel();
+      response = await send();
+    }
     if (!response.ok) {
       const payload: { code?: string } | null = await response.json().catch(() => null);
       const header = response.headers.get("Retry-After");

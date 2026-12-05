@@ -12,16 +12,20 @@ export function sql(query: string): string {
   ], { input: query, encoding: "utf8" }).trim();
 }
 
-export function fixture() {
+export function fixture(records?: number) {
+  if (records !== undefined && (!Number.isInteger(records) || records < 1 || records > 1000)) {
+    throw new Error("Fixture record count must be between 1 and 1000");
+  }
   const tenant = randomUUID();
   const scope = randomUUID();
   const credentials = [randomBytes(32).toString("base64url"), randomBytes(32).toString("base64url")];
-  const titles = ["Shared checklist", "A removal", "B removal"];
+  const titles = records === undefined ? ["Shared checklist", "A removal", "B removal"] :
+    Array.from({ length: records }, (_, index) => `Synthetic task ${index + 1}`);
   const setup = [`
     BEGIN;
     SET LOCAL edgesync.tenant_id='${tenant}';
     INSERT INTO edgesync.tenants VALUES ('${tenant}', 'Synthetic browser fixture');
-    INSERT INTO edgesync.tenant_sync_state (tenant_id, head) VALUES ('${tenant}', 3);
+    INSERT INTO edgesync.tenant_sync_state (tenant_id, head) VALUES ('${tenant}', ${titles.length});
     INSERT INTO edgesync.memberships VALUES ('${tenant}', 'https://issuer.example.test', 'browser-fixture', 'application_user');
     INSERT INTO edgesync.scopes VALUES ('${tenant}', '${scope}', 'tasks', 'demo');
   `];
@@ -37,7 +41,7 @@ export function fixture() {
   for (const [index, title] of titles.entries()) {
     const id = randomUUID();
     const revision = index + 1;
-    const document = JSON.stringify({ title, done: false });
+    const document = JSON.stringify({ title, done: false, ...(records ? { payload: randomBytes(720).toString("base64url") } : {}) });
     setup.push(`
       INSERT INTO edgesync.record_keys VALUES ('${tenant}', '${scope}', '${id}');
       INSERT INTO edgesync.records (tenant_id,scope_id,record_id,revision,latest_sequence,document)
@@ -47,7 +51,7 @@ export function fixture() {
     `);
   }
   sql(setup.join("\n") + "\nCOMMIT;");
-  return { tenant, tokens: credentials.map((credential) => `${tenant}.${credential}`) };
+  return { tenant, scope, tokens: credentials.map((credential) => `${tenant}.${credential}`) };
 }
 
 export function cleanFixture(tenant: string): void {

@@ -40,3 +40,28 @@
 - Playwright 1.58.2 passed with installed Chromium 156.0.8078.79 and the local Go/PostgreSQL Compose stack. Two independent profiles performed offline creates, updates and deletes, closed and reopened offline, then reconnected. A deliberately lost push response replayed the same operation IDs and produced one receipt. Both profiles converged after explicit conflict resolution. After a grant change, the affected profile hid cached data and quarantined its unsent edit. The harness removed its synthetic tenant.
 - Verified the demo HTML, service worker and API proxy on the configured Cloud preview port. The preview starts at enrollment.
 - The SDK's default adapter writes a full scope state per transaction. Release-scale browser storage and throughput validation remain Phase 04 work. No commit, push or deployment was made.
+
+## 2026-12-04 · Phase 04 release preparation
+
+- Added the Next.js operator console, tenant-scoped operator APIs, Go admin CLI, OTLP/HTTP export, and backup and isolated restore helpers.
+- PostgreSQL integration tests passed with device scope filtering, auditor read and mutation checks, audit cursor pagination and filter binding, and tenant health aggregation. Go tests, Go vet and the synthetic OTLP receiver checks passed.
+- The console production build and Playwright keyboard/axe checks passed with synthetic API responses at 1440 px and 768 px. Live Keycloak verification remains outstanding.
+- A local custom-format dump restored into a new database in 2 seconds, including rerunning the migration command and checking tenant isolation with the runtime role. This local drill used the existing Cloud PostgreSQL host.
+- Cloud provides 2 vCPUs and 8 GiB of memory. The PRD benchmark specifies a 4-vCPU reference host and a 10-minute shaped-link workload. The performance release gate remains open.
+- The Go runtime image built and fresh-volume Compose startup reached readiness. The host-built standalone console served its sign-in page and forwarded a rejected operator credential to that API correctly. The two-browser offline regression passed again against the updated Go container on the local stack.
+- The console compiled inside its Docker builder. Packaging the final console image exhausted the Cloud Docker VFS disk despite moving build and dependency caches to temporary storage. The separate console image smoke test and full clean-host release drill remain open.
+- The release gate remains open. Changes are local.
+
+### Phase 04 verification retry
+
+- Built the console OCI image and started it with Compose. The container reached healthy status, served the sign-in page, and forwarded an invalid operator credential to the Go API, which returned 401. The standalone archive also ran from an extracted directory.
+- Verified Keycloak 26.4.7 in a synthetic development realm. A signed access token authenticated the API and CLI, enrolled a device through the packaged console, and exposed the associated audit event. A request for an unrelated tenant returned 403.
+- Added the repeatable reference benchmark and service timing header. Fixed the local Chromium test configuration for loopback WebSockets and verified HTTP 101 followed by a notification frame.
+- On the 2-vCPU smoke run, the staged response transfers peaked at 36,896 bytes before gzip uploads. With gzip and scope reuse for socket hints, the rerun measured 2.92 s p95 peer visibility and 33,614 peak application bytes over two shaped trials. The smoke run accepted 44 writes over 10 seconds across two tenants. The 32,768-byte budget remains open, and the 4-vCPU reference benchmark remains outstanding.
+- Go tests, Go vet, the PostgreSQL integration harness, Vitest and the TypeScript and demo builds passed. Changes remain local.
+
+### 2026-12-05 · Compact checkpoint verification
+
+- Switched new pull checkpoints to a compact authenticated encoding and retained decoding for existing signed JSON checkpoints. Go tests verify both representations, tenant and device binding, cursor-kind binding and tamper rejection. Removed a duplicate maintenance call from pull.
+- Expanded benchmark evidence with per-endpoint byte totals and waited for writer reconciliation before ending the shaped exchange. The stricter two-trial smoke test peaked at 32,015 application bytes against the 32,768-byte target, with 2.87 s p95 peer visibility. The two-tenant ten-second load sample recorded 44 accepted writes and p95 server timings of 27.9 ms push and 19.9 ms pull. The available host had 2 vCPUs. The 4-vCPU reference test remains open.
+- Go tests, vet, the two-browser offline regression against the candidate API, and git diff checks passed. Changes remain local.

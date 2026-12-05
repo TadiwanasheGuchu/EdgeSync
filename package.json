@@ -2,16 +2,26 @@
   "name": "edgesync",
   "private": true,
   "type": "module",
-  "engines": {"node": "24.x"},
-  "workspaces": ["packages/sdk", "apps/demo"],
+  "engines": {
+    "node": "24.x"
+  },
+  "workspaces": [
+    "packages/sdk",
+    "apps/demo",
+    "apps/console"
+  ],
   "scripts": {
     "build": "npm run build -w @edgesync/sdk && npm run build -w @edgesync/demo",
     "typecheck": "tsc -p apps/demo/tsconfig.json --noEmit",
     "test": "vitest run packages/sdk",
     "test:browser": "playwright test --config apps/demo/playwright.config.ts",
-    "demo": "npm run preview -w @edgesync/demo"
+    "demo": "npm run preview -w @edgesync/demo",
+    "build:console": "npm run build -w @edgesync/console",
+    "console": "npm run start -w @edgesync/console",
+    "test:console": "playwright test --config apps/console/playwright.config.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.58.2",
     "fake-indexeddb": "6.2.4",
     "typescript": "5.9.3",

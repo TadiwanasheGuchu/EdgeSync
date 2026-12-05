@@ -37,3 +37,7 @@ Keep filter and sorting controls near the table they affect. Preserve non-sensit
 ## Review criteria
 
 Review populated, empty and error states at 1440 px and 768 px. Verify that an operator can filter a device list, open and close details, and copy an audit correlation ID using only the keyboard. Confirm that a demo operator can identify the exact conflicting fields and which revision they are resolving. Verify WCAG 2.2 AA text and control contrast, visible focus and accessible icon names. Treat features that require a new API or additional telemetry as separate scope decisions.
+
+## Phase 04 console coverage
+
+The Next.js console implements the device and audit inspectors, per-session connection, enrollment and rotation token dialogs, revocation confirmation, and a time-filtered sync outcome table. The current device contact sample is the last snapshot start. Latency, checkpoint reset counts and scanned sequence lag are exported through OpenTelemetry for the operator's observability backend. The sync view links to the matching audit window.

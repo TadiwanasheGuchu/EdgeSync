@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
 )
 
 const (
@@ -76,6 +78,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sync/snapshots/{id}", s.wrap(s.snapshotPage))
 	mux.HandleFunc("POST /v1/sync/notification-tickets", s.wrap(s.notificationTicket))
 	mux.HandleFunc("GET /v1/sync/notifications", s.notifications)
+	mux.HandleFunc("GET /v1/admin/tenants/{tenantId}/devices", s.wrap(s.adminDevices))
+	mux.HandleFunc("GET /v1/admin/tenants/{tenantId}/devices/{id}", s.wrap(s.adminDevice))
+	mux.HandleFunc("GET /v1/admin/tenants/{tenantId}/scopes", s.wrap(s.adminScopes))
+	mux.HandleFunc("GET /v1/admin/tenants/{tenantId}/audit", s.wrap(s.adminAudit))
+	mux.HandleFunc("GET /v1/admin/tenants/{tenantId}/sync-health", s.wrap(s.adminHealth))
 	mux.HandleFunc("POST /v1/admin/tenants/{tenantId}/enrollments", s.wrap(s.issueEnrollment))
 	mux.HandleFunc("POST /v1/admin/tenants/{tenantId}/devices/{id}/rotate", s.wrap(s.rotate))
 	mux.HandleFunc("POST /v1/admin/tenants/{tenantId}/devices/{id}/revoke", s.wrap(s.revoke))
@@ -85,7 +92,7 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Add("Vary", "Origin")
 		if origin := r.Header.Get("Origin"); origin != "" && slices.Contains(s.origins, origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Content-Encoding")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
 			if r.Method == http.MethodOptions {
 				w.WriteHeader(http.StatusNoContent)
@@ -100,17 +107,25 @@ func (s *Server) wrap(handler endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
+		route := r.Pattern
+		ctx, span := otel.Tracer("edgesync/syncapi").Start(ctx, route)
+		start := time.Now()
+		var requestError error
+		defer func() { observe(ctx, span, route, start, requestError) }()
 		result, err := handler(w, r.WithContext(ctx))
+		requestError = err
 		if err != nil {
 			s.writeError(w, err)
 			return
 		}
 		body, err := json.Marshal(result)
 		if err != nil || len(body) > maxBody {
-			s.writeError(w, errors.New("invalid server response"))
+			requestError = errors.New("invalid server response")
+			s.writeError(w, requestError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Server-Timing", "edgesync;dur="+strconv.FormatFloat(float64(time.Since(start))/float64(time.Millisecond), 'f', 3, 64))
 		w.Header().Add("Vary", "Accept-Encoding")
 		if acceptsGzip(r.Header.Get("Accept-Encoding")) && len(body) >= 1024 {
 			w.Header().Set("Content-Encoding", "gzip")
@@ -157,16 +172,26 @@ func (s *Server) writeError(w http.ResponseWriter, err error) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dest any) error {
-	if value := r.Header.Get("Content-Encoding"); value != "" && value != "identity" {
+	encoded := http.MaxBytesReader(w, r.Body, maxBody)
+	var reader io.Reader = encoded
+	switch strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))) {
+	case "", "identity":
+	case "gzip":
+		uncompressed, err := gzip.NewReader(encoded)
+		if err != nil {
+			return requestBodyError(err)
+		}
+		defer uncompressed.Close()
+		reader = uncompressed
+	default:
 		return apiError{415, "unsupported_encoding"}
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	body, err := io.ReadAll(io.LimitReader(reader, maxBody+1))
 	if err != nil {
-		var limit *http.MaxBytesError
-		if errors.As(err, &limit) {
-			return tooLarge
-		}
-		return badRequest
+		return requestBodyError(err)
+	}
+	if len(body) > maxBody {
+		return tooLarge
 	}
 	if !validJSON(body) {
 		return badRequest
@@ -177,6 +202,14 @@ func decode(w http.ResponseWriter, r *http.Request, dest any) error {
 		return badRequest
 	}
 	return nil
+}
+
+func requestBodyError(err error) error {
+	var limit *http.MaxBytesError
+	if errors.As(err, &limit) {
+		return tooLarge
+	}
+	return badRequest
 }
 
 func bearer(r *http.Request) string {

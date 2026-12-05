@@ -13,6 +13,9 @@ import (
 )
 
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "admin" {
+		return admin(args[1:])
+	}
 	if len(args) > 0 && args[0] == "bootstrap" {
 		return bootstrap(args[1:])
 	}

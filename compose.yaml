@@ -37,6 +37,7 @@ services:
       PGHOST: db
       PGDATABASE: edgesync
       PGUSER: edgesync_runtime
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       EDGESYNC_CHECKPOINT_KEY: ${EDGESYNC_CHECKPOINT_KEY:?set EDGESYNC_CHECKPOINT_KEY}
       EDGESYNC_ALLOWED_ORIGINS: ${EDGESYNC_ALLOWED_ORIGINS:-}
       EDGESYNC_OIDC_ISSUER: ${EDGESYNC_OIDC_ISSUER:-}
@@ -50,6 +51,25 @@ services:
         condition: service_completed_successfully
     healthcheck:
       test: [CMD, /usr/local/bin/edgesync, health, readiness, "http://127.0.0.1:8080"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  console:
+    image: edgesync-console:local
+    profiles: [console]
+    build:
+      context: .
+      dockerfile: Dockerfile.console
+    environment:
+      EDGESYNC_API_URL: http://api:8080
+    ports:
+      - "127.0.0.1:${EDGESYNC_CONSOLE_PORT:-3100}:3100"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3100/devices').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
       interval: 3s
       timeout: 3s
       retries: 10

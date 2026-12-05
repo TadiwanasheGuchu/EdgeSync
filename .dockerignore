@@ -7,3 +7,5 @@ library-files
 **/node_modules
 **/dist
 **/test-results
+
+**/.next

@@ -69,3 +69,19 @@ For a manual test on that local stack, the same fixture can generate two short-l
 ```sh
 node --input-type=module -e 'import { fixture } from "./apps/demo/test/fixture.ts"; console.log(fixture().tokens.join("\n"));'
 ```
+
+## Developer console and operator CLI
+
+Start the Go stack and configure Keycloak as described above. Run `docker compose --profile console up --build --wait` to start the console on loopback port 3100. For a host build, use `npm run build:console` and `npm run console`. Enter a tenant UUID and Keycloak access token to inspect devices, review sync outcomes, issue enrollment or rotation tokens, and review audit metadata.
+
+The CLI reads the API URL and token from `EDGESYNC_API_URL` and `EDGESYNC_ADMIN_TOKEN`.
+
+```sh
+edgesync admin "$TENANT_ID" devices
+edgesync admin "$TENANT_ID" scopes
+edgesync admin "$TENANT_ID" sync 24
+edgesync admin "$TENANT_ID" audit "$FROM_RFC3339" "$TO_RFC3339"
+edgesync admin "$TENANT_ID" enroll "$APPLICATION_SUBJECT" "$SCOPE_ID"
+```
+
+See [Deployment](docs/DEPLOYMENT.md) for telemetry and backup/restore checks.

@@ -18,7 +18,7 @@ A replaceable adapter supplies durable transactions that span records, queue ent
 
 ## Phase 02 server integration
 
-Pass the opaque `credential` returned by enrollment as the device bearer token. Store the scope's `grantEpoch` from the scope list. Bootstrap using the final snapshot page's `checkpoint`, and use each page's `hasMore` or `nextPageToken` to determine continuation. Pages may be shorter than the requested row count. Send uncompressed JSON requests. On an advisory `change` hint, schedule incremental catch-up. On `access_refresh`, refresh scope metadata before applying cached grants. Maintain polling when the socket is unavailable.
+Pass the opaque `credential` returned by enrollment as the device bearer token. Store the scope's `grantEpoch` from the scope list. Bootstrap using the final snapshot page's `checkpoint`, and use each page's `hasMore` or `nextPageToken` to determine continuation. Pages may be shorter than the requested row count. The SDK uses gzip for push bodies of at least 4,096 JSON characters when compression reduces their byte size. On HTTP 415 it retries the same operation IDs with identity encoding. On an advisory `change` hint, schedule incremental catch-up using the last verified scope when its epoch and capabilities still match local state. The server reauthorises each request. Polling, reconnect and access changes refresh the scope list. On `access_refresh`, refresh scope metadata before applying cached grants. Maintain polling when the socket is unavailable.
 
 ## Browser integration
 
@@ -27,3 +27,7 @@ Build `@edgesync/sdk` from the npm workspace. Pass the service origin, the enrol
 The IndexedDB adapter stores a transactional state per scope, including staged snapshot pages and the fenced lease. It serialises the complete scope state on writes. The demo validates correctness under its workload. Phase 04 will measure this representation against the release throughput and dataset budgets. Hosts can provide an alternative adapter implementing the same contract.
 
 To resolve an edit conflict, pass the reviewed server revision and choose `keep_server`, `apply` with a replacement document, `delete`, or `recreate` with a new record ID. A resolution explicitly covers dependent local edits to that record. A changed local server revision requires renewed review.
+
+The SDK ignores the optional `Server-Timing` diagnostic. The release benchmark reads it from browser responses.
+
+Treat both checkpoint formats as opaque and persist the string exactly as received. A rollback to an older server can require an explicit host-side sync reset and fresh snapshot.

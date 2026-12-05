@@ -5,9 +5,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,9 +29,15 @@ type cursor struct {
 	After    uuid.UUID `json:"after,omitempty"`
 }
 
+const checkpointBytes = 65
+
 func (s *Server) sign(token cursor) string {
 	token.Version = 1
 	body, _ := json.Marshal(token)
+	return s.signCursorBody(body)
+}
+
+func (s *Server) signCursorBody(body []byte) string {
 	mac := hmac.New(sha256.New, s.key)
 	mac.Write(body)
 	return base64.RawURLEncoding.EncodeToString(body) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
@@ -48,15 +56,39 @@ func (s *Server) decodeCursor(value, kind string, d device) (cursor, error) {
 	}
 	mac := hmac.New(sha256.New, s.key)
 	mac.Write(body)
-	if !hmac.Equal(tag, mac.Sum(nil)) || json.Unmarshal(body, &token) != nil ||
-		token.Version != 1 || token.Kind != kind || token.Tenant != d.tenant || token.Device != d.id {
+	if !hmac.Equal(tag, mac.Sum(nil)) {
+		return cursor{}, badRequest
+	}
+	if len(body) == checkpointBytes && body[0] == 2 {
+		position := int64(binary.BigEndian.Uint64(body[49:57]))
+		epoch := int64(binary.BigEndian.Uint64(body[57:65]))
+		if position < 0 || epoch <= 0 {
+			return cursor{}, badRequest
+		}
+		token = cursor{Version: 1, Kind: "checkpoint", Tenant: uuid.UUID(body[1:17]),
+			Device: uuid.UUID(body[17:33]), Scope: uuid.UUID(body[33:49]),
+			Position: position, Epoch: strconv.FormatInt(epoch, 10)}
+	} else if json.Unmarshal(body, &token) != nil {
+		return cursor{}, badRequest
+	}
+	if token.Version != 1 || token.Kind != kind || token.Tenant != d.tenant || token.Device != d.id {
 		return cursor{}, badRequest
 	}
 	return token, nil
 }
 
 func (s *Server) checkpoint(d device, scope scopeRequest, position int64) string {
-	return s.sign(cursor{Kind: "checkpoint", Tenant: d.tenant, Device: d.id, Scope: scope.Scope, Epoch: scope.Epoch, Position: position})
+	// The first byte identifies the compact checkpoint format. Other cursor types
+	// still use JSON, and older signed JSON checkpoints remain readable.
+	body := make([]byte, checkpointBytes)
+	body[0] = 2
+	copy(body[1:17], d.tenant[:])
+	copy(body[17:33], d.id[:])
+	copy(body[33:49], scope.Scope[:])
+	epoch, _ := strconv.ParseUint(scope.Epoch, 10, 63) // The grant epoch was validated before signing.
+	binary.BigEndian.PutUint64(body[49:57], uint64(position))
+	binary.BigEndian.PutUint64(body[57:65], epoch)
+	return s.signCursorBody(body)
 }
 
 type pullRequest struct {
@@ -115,9 +147,6 @@ func (s *Server) pull(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err := s.maintain(ctx, d); err != nil {
 		return nil, err
 	}
-	if err := s.maintain(ctx, d); err != nil {
-		return nil, err
-	}
 	return readTx(ctx, s, d.tenant, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) (any, error) {
 		if err := authorizeScope(ctx, tx, d, request.scopeRequest, false); err != nil {
 			return nil, err
@@ -132,6 +161,7 @@ func (s *Server) pull(w http.ResponseWriter, r *http.Request) (any, error) {
 		if token.Position < floor || token.Position > head {
 			return nil, snapshotRequired
 		}
+		lag.Record(ctx, head-token.Position)
 		rows, err := tx.Query(ctx, `SELECT sequence,sequence::text,record_id,revision::text,kind,document
 			FROM edgesync.changes WHERE tenant_id=$1 AND scope_id=$2 AND sequence>$3 AND sequence<=$4
 			ORDER BY changes.sequence LIMIT $5`, d.tenant, request.Scope, token.Position, head, limit+1)

@@ -1,6 +1,7 @@
 FROM golang:1.25.5-alpine AS build
 WORKDIR /src
 RUN --mount=type=bind,target=/src \
+    --mount=type=tmpfs,target=/tmp \
     --mount=type=secret,id=build_ca,target=/run/secrets/build_ca \
     --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
